@@ -1,0 +1,7 @@
+.github
+tests
+ml
+docs
+README.md
+*.log
+__pycache__

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RetainIQ · Telecom retention</title>
+    <meta
+      name="description"
+      content="Explore telecom churn risk, compare accounts and plan retention outreach. A personal model study by Karthik Vana."
+    />
+    <link rel="icon" href="/assets/logo.svg" />
+    <link
+      rel="preload"
+      href="/assets/inter.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/assets/app.css" />
+    <script type="module" src="/assets/main.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <aside id="rail" aria-label="Workspace navigation">
+      <div class="brand">
+        <a href="/" data-nav
+          ><img
+            src="/assets/logo.svg"
+            alt=""
+            width="34"
+            height="34"
+          />Retain<span>IQ</span></a
+        >
+        <button
+          class="icon mobile"
+          id="close-nav"
+          aria-label="Close navigation"
+        >
+          <svg aria-hidden="true"><use href="/assets/icons.svg#x" /></svg>
+        </button>
+      </div>
+      <nav aria-label="Primary" id="nav"></nav>
+      <div class="bottom">
+        <a href="/monitor" data-nav class="health"
+          ><i class="dot"></i
+          ><span id="status" role="status">Checking system</span></a
+        >
+        <a class="author" href="/about" data-nav
+          ><b>KV</b>
+          <div>Karthik Vana<small>Project creator</small></div>
+          <svg aria-hidden="true">
+            <use href="/assets/icons.svg#chevron-right" /></svg
+        ></a>
+      </div>
+    </aside>
+    <div id="shade" hidden></div>
+    <div id="workspace">
+      <header>
+        <button
+          class="icon mobile"
+          aria-expanded="false"
+          aria-label="Open navigation"
+          aria-controls="rail"
+          id="menu"
+        >
+          <svg aria-hidden="true"><use href="/assets/icons.svg#menu" /></svg>
+        </button>
+        <div class="crumb">
+          <span>Workspace</span
+          ><svg aria-hidden="true">
+            <use href="/assets/icons.svg#chevron-right" /></svg
+          ><strong id="current">Overview</strong>
+        </div>
+        <div class="tools">
+          <button id="dataset" data-act="data" class="dataset">
+            Checking data
+          </button>
+          <button
+            class="icon"
+            data-act="help"
+            aria-label="Quick start guide"
+            title="Quick start guide"
+          >
+            <svg aria-hidden="true">
+              <use href="/assets/icons.svg#circle-help" />
+            </svg>
+          </button>
+        </div>
+      </header>
+      <main id="main" tabindex="-1">
+        <p role="status" class="empty">Loading the workspace…</p>
+        <noscript>Enable JavaScript to explore predictions.</noscript>
+      </main>
+    </div>
+    <dialog aria-labelledby="dialog-title" id="dialog"></dialog>
+    <div role="status" id="notice" aria-live="polite"></div>
+  </body>
+</html>
