@@ -191,15 +191,17 @@ dialog.onclose = () => {
 function refreshList() {
   if ($("#list")) $("#list").innerHTML = list();
 }
+let probe = 0;
 async function ping() {
+  const token = ++probe;
   const previous = S.meta;
   try {
     const d = await api("/health");
-    if (S.meta !== previous) return;
+    if (S.meta !== previous || token !== probe) return;
     S.healthy =
       d.status === "ready" && (!S.meta || d.version === S.meta.version);
   } catch {
-    if (S.meta !== previous) return;
+    if (S.meta !== previous || token !== probe) return;
     S.healthy = false;
   }
   S.checked = "Checked " + new Date().toLocaleTimeString();
@@ -352,10 +354,14 @@ document.addEventListener("click", async (e) => {
     "examples",
     "resetData",
   ].includes(action);
-  if (busy && (asyncAction || action === "models")) return;
+  const changesData = asyncAction && !["ping", "examples"].includes(action);
+  if (busy && (changesData || action === "models")) {
+    notify("A request is still running. Please try again in a moment.");
+    return;
+  }
   const html = b.innerHTML;
   if (asyncAction) {
-    busy = true;
+    if (changesData) busy = true;
     b.disabled = true;
     b.textContent = "Working…";
   }
@@ -369,7 +375,7 @@ document.addEventListener("click", async (e) => {
     else notify(error.message);
   } finally {
     if (asyncAction) {
-      busy = false;
+      if (changesData) busy = false;
       b.disabled = false;
       b.innerHTML = html;
     }

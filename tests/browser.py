@@ -222,6 +222,10 @@ def exercise(browser, url, engine, width):
     nav("about")
     click(".technical summary")
     check("model")
+    # A slow background readiness probe must not block the next portfolio action.
+    held_probes = []
+    if url.startswith("http://127.0.0.1"):
+        page.route("**/health", lambda route: held_probes.append(route))
     change_model("Logistic regression", "lr")
     nav("monitor")
     expect(get("#outcome-result")).to_contain_text("Waiting")
@@ -229,6 +233,11 @@ def exercise(browser, url, engine, width):
     act("data")
     act("resetData")
     expect(get(".ring strong")).to_have_text("180", timeout=30000)
+    if url.startswith("http://127.0.0.1"):
+        assert held_probes
+        for probe in held_probes:
+            probe.continue_()
+        page.unroute("**/health")
     act("band")
     expect(get("#risk")).to_have_value("Low")
     page.close()

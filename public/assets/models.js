@@ -103,7 +103,8 @@ export async function changeModel(id, render, ping) {
     dialog.close();
     render(true);
     notify(meta.best.family + " selected. Scores updated.");
-    await ping();
+    // Scores are already committed. A background probe must never lock the UI.
+    void ping();
   } finally {
     buttons.forEach((b) => (b.disabled = false));
     indicator.textContent = "";
