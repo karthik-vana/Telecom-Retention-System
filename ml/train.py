@@ -155,7 +155,7 @@ def tune(X, y, groups):
         StratifiedGroupKFold(5, shuffle=True, random_state=SEED + 1).split(X, y, groups)
     )
     results = []
-    best = None
+    families = {}
     for name, params in candidates():
         scores = np.empty(len(y))
         ap = []
@@ -176,12 +176,20 @@ def tune(X, y, groups):
         }
         results.append(row)
         print(len(results), name, row["mean_ap"], flush=True)
-        if best is None or (row["mean_ap"], row["mean_auc"]) > (
-            best["mean_ap"],
-            best["mean_auc"],
+        previous = families.get(name)
+        if previous is None or (row["mean_ap"], row["mean_auc"]) > (
+            previous[0]["mean_ap"],
+            previous[0]["mean_auc"],
         ):
-            best = row
-            winner = scores
+            families[name] = (row, scores)
+    plans = [calibrate(row, scores, y) for row, scores in families.values()]
+    plans.sort(
+        key=lambda p: (p["best"]["mean_ap"], p["best"]["mean_auc"]), reverse=True
+    )
+    return {"plans": plans, "cv": results}
+
+
+def calibrate(best, winner, y):
     # Fit Platt calibration on out-of-fold scores. Test features and labels stay out.
     platt = LogisticRegression(C=1e4).fit(winner[:, None], y)
     p = platt.predict_proba(winner[:, None])[:, 1]
@@ -195,7 +203,6 @@ def tune(X, y, groups):
     threshold = float(min(thresholds, key=loss))
     plan = {
         "best": best,
-        "cv": results,
         "cost": COST,
         "threshold": threshold,
         "calibration": [platt.coef_[0, 0], platt.intercept_[0]],

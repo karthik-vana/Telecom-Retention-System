@@ -1,5 +1,6 @@
 """Production smoke checks using only demo records and the standard library."""
 
+import gzip
 import json
 import math
 import time
@@ -25,7 +26,10 @@ def fetch(path, body=None):
 if __name__ == "__main__":
     for attempt in range(12):
         try:
-            if fetch("/health").get("version") == VERSION:
+            if (
+                fetch("/health").get("version") == VERSION
+                and len(fetch("/api/model").get("models", [])) == 5
+            ):
                 break
         except (URLError, TimeoutError, ValueError):
             pass
@@ -42,6 +46,24 @@ if __name__ == "__main__":
         1 / (1 + math.exp(-why["base_log_odds"] - sum(why["effects"].values()))),
         result["probability"],
     )
+    for slug in ("cat", "rf", "lgbm", "xgb"):
+        version = json.loads(
+            gzip.decompress(Path(f"retention/{slug}.json.gz").read_bytes())
+        )["version"]
+        q = "?model=" + slug
+        record = fetch("/api/sample" + q)["rows"][0]
+        result = fetch("/api/predict" + q, record["input"])
+        assert (
+            result["model"] == slug
+            and result["version"] == version == record["version"]
+        )
+        assert result["probability"] == record["probability"]
+        why = result["shap"]
+        assert math.isclose(
+            1 / (1 + math.exp(-why["base_log_odds"] - sum(why["effects"].values()))),
+            result["probability"],
+        )
+        print("Prediction and explanation verified", version)
     try:
         fetch("/api/predict", {})
     except HTTPError as e:

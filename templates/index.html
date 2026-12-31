@@ -8,10 +8,17 @@
       name="description"
       content="Explore telecom churn risk, compare accounts and plan retention outreach. A personal model study by Karthik Vana."
     />
-    <link rel="icon" href="/assets/logo.svg" />
+    <link rel="icon" href="/assets/mark.webp" />
     <link
       rel="preload"
       href="/assets/inter.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/assets/newsreader.woff2"
       as="font"
       type="font/woff2"
       crossorigin
@@ -25,7 +32,7 @@
       <div class="brand">
         <a href="/" data-nav
           ><img
-            src="/assets/logo.svg"
+            src="/assets/mark.webp"
             alt=""
             width="34"
             height="34"
@@ -65,6 +72,13 @@
         >
           <svg aria-hidden="true"><use href="/assets/icons.svg#menu" /></svg>
         </button>
+        <a
+          class="mobile home-mark"
+          aria-label="RetainIQ overview"
+          href="/"
+          data-nav
+          ><img src="/assets/mark.webp" alt="" width="25" height="25"
+        /></a>
         <div class="crumb">
           <span>Workspace</span
           ><svg aria-hidden="true">
@@ -72,6 +86,13 @@
           ><strong id="current">Overview</strong>
         </div>
         <div class="tools">
+          <button
+            id="model"
+            class="dataset"
+            data-act="models"
+            aria-haspopup="dialog"
+            hidden
+          ></button>
           <button id="dataset" data-act="data" class="dataset">
             Checking data
           </button>

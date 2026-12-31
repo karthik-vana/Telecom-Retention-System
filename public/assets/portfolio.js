@@ -34,7 +34,7 @@ const segment = (r) =>
 const legend = (risk) =>
   `<span class="key"><i class="${risk}"></i>${risk}</span>`;
 const label = {
-  tenure: "Tenure (months)",
+  tenure: "Months on plan",
   Contract: "Contract",
   InternetService: "Internet service",
 };
@@ -66,7 +66,7 @@ function columns() {
     <b class="bubble">${desc}</b></button>`;
     })
     .join("");
-  return `<section class="card chart"><div class="spread"><h2>Risk by segment</h2><select aria-label="Segment by" id="group">${Object.entries(
+  return `<section class="card chart"><div class="spread"><h2>Risk by group</h2><select aria-label="Segment by" id="group">${Object.entries(
     label,
   )
     .map(
@@ -89,29 +89,26 @@ function ring() {
       return n ? arc : "";
     })
     .join("");
-  return `<section class="card chart"><div class="spread"><h2>Risk distribution ${tip("Risk bands", "Low is below 30%. Watch is 30% to below 60%. High starts at 60%. Select a band to see accounts.")}</h2></div>
+  return `<section class="card chart"><div class="spread"><h2>Risk distribution ${tip("Risk bands", `Low is below ${pct(S.meta.threshold, 0)}. Watch starts there. High starts at 60%. Select a band to see accounts.`)}</h2></div>
  <div class="distribution"><div class="ring"><svg viewBox="0 0 180 180" aria-hidden="true">${rings}</svg><div><strong>${S.rows.length.toLocaleString()}</strong><small>Customers</small></div></div>
  <div class="ringlegend">${c.map((n, i) => `<button data-act="band" data-risk="${bands[i]}" ${n ? "" : "disabled"}>${legend(bands[i])}<strong>${n}</strong><small>${pct(n / S.rows.length, 0)}</small></button>`).join("")}</div></div></section>`;
 }
-const actions = () =>
-  link("import", "Import CSV", "upload") +
-  link("predict", "New prediction", "plus", "primary");
 export function overview() {
   const total = S.rows.length;
   const review = S.rows.filter((r) => r.review);
   const high = review.filter((r) => r.risk === "High").length;
-  const source = S.demo
-    ? "IBM sample · Development records for exploration only."
-    : "Uploaded portfolio · Stored only in this tab.";
   return (
-    heading("Retention overview", source, actions()) +
+    `<section class="hero"><div class="eyebrow">${icon("radio")} Telecom retention</div>
+    <h1>Who might leave?</h1>
+    <p>Spot customers at risk and see how to help.</p>
+    <div class="row">${link("predict", "Check a customer", "user-round", "primary")}${link("import", "Import CSV", "upload")}</div></section>` +
     `<section class="metrics" aria-label="Portfolio summary">
- ${metric("Customers", total.toLocaleString(), "Profiles analyzed", "users")}
- ${metric("Average risk", pct(sum(S.rows, (r) => r.probability) / total), "Mean churn probability", "chart-no-axes-combined", "blue")}
+ ${metric("Customers", total.toLocaleString(), S.demo ? "IBM sample profiles" : "Imported profiles", "users")}
+ ${metric("Average risk", pct(sum(S.rows, (r) => r.probability) / total), "Chance of leaving", "chart-no-axes-combined", "blue")}
  ${metric("Needs review", review.length, `${high} high risk · ${review.length - high} on watch`, "triangle-alert", "coral")}
  ${metric(`Revenue at risk ${tip("Exposure calculation", "Sum of monthly charges multiplied by predicted risk and selected billing months. This is a planning scenario.")}`, money(sum(S.rows, exposure)), `<button class="text" data-act="assumptions">${S.cost.months}-month estimate ${icon("sliders-horizontal")}</button>`, "circle-dollar-sign", "green")}
  </section><div class="charts">${columns()}${ring()}</div>
- <section class="card"><div class="panelhead"><div><h2>Priority customers</h2><p>Highest predicted churn risk first</p></div>${link("customers", "View all " + icon("arrow-right"), "", "text")}</div>${queue([...S.rows].sort(by.risk).slice(0, 5), false)}</section>`
+ <section class="card"><div class="panelhead"><div><h2>Priority customers</h2><p>Customers most likely to leave appear first</p></div>${link("customers", "View all " + icon("arrow-right"), "", "text")}</div>${queue([...S.rows].sort(by.risk).slice(0, 5), false)}</section>`
   );
 }
 const by = {
@@ -140,7 +137,7 @@ function queue(rows, checks) {
     "Churn risk",
     "Band",
     "Contract",
-    "Tenure",
+    "Time on plan",
     "Monthly bill",
     "Exposure",
   ];
@@ -178,7 +175,7 @@ export function customers() {
   return (
     heading(
       "Customers",
-      "Open a reference to see contributing factors and simulate a change.",
+      "Select a customer code to see why they may leave or try a different plan.",
       btn("export", "Export", "download") +
         btn(
           "compare",

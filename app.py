@@ -13,7 +13,7 @@ from werkzeug.exceptions import HTTPException
 
 from retention import batch
 from retention.schema import CHOICES, FIELDS, HEADERS, RANGES, Invalid, validate
-from retention.scoring import ROOT, load_release, predict
+from retention.scoring import FAMILIES, ROOT, load_release, load_tree, predict
 
 MAX_BYTES = 1024 * 1024
 
@@ -62,7 +62,33 @@ def create_app():
         log.addHandler(logging.StreamHandler())
     limiter = Limiter()
     try:
-        release = load_release()
+        releases = {"lr": load_release(), **{k: load_tree(k) for k in FAMILIES[1:]}}
+        models = sorted(
+            [
+                dict(
+                    id=slug,
+                    version=r["version"],
+                    family=r["best"]["family"],
+                    cv_ap=r["best"]["mean_ap"],
+                    threshold=r["model"]["threshold"],
+                    **{
+                        key: r["test"][key]
+                        for key in (
+                            "accuracy",
+                            "precision",
+                            "recall",
+                            "f1",
+                            "roc_auc",
+                            "pr_auc",
+                            "brier",
+                            "ece",
+                        )
+                    },
+                )
+                for slug, r in releases.items()
+            ],
+            key=lambda model: -model["cv_ap"],
+        )
         candidates = json.loads((ROOT / "validation.json").read_text())
         board = sorted(candidates, key=lambda r: -r["mean_ap"])
         leaders = list({r["family"]: r for r in reversed(board)}.values())
@@ -70,14 +96,22 @@ def create_app():
             validate(dict(zip(FIELDS, record, strict=True)))
             for record in json.loads((ROOT / "sample.json").read_text())
         ]
-    except (OSError, ValueError, TypeError, KeyError):
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        EOFError,
+        IndexError,
+        ArithmeticError,
+    ):
         log.error('{"event":"release_unavailable"}')
-        release = None
+        releases = {}
 
-    @lru_cache(maxsize=1)
-    def demo():
+    @lru_cache(maxsize=len(FAMILIES))
+    def demo(slug):
         return batch.analyze(
-            release,
+            releases[slug],
             [dict(row, customerID=f"DEMO-{i:04d}") for i, row in enumerate(sample, 1)],
         )
 
@@ -99,14 +133,23 @@ def create_app():
             ip = request.headers.get("x-vercel-forwarded-for", ip)
         if not limiter.allow((hash(ip), bulk), 20 if bulk else 180):
             return reject("Too many requests. Retry in one minute.", 429)
-        if release is None and request.endpoint in {
+        if request.endpoint in {
             "metadata",
             "health",
             "upload",
             "predict_one",
             "demo_rows",
         }:
-            return reject("Model unavailable. Retry later.", 503)
+            slug = request.args.get("model", "lr")
+            if slug not in FAMILIES or len(request.args.getlist("model")) > 1:
+                return reject(
+                    "Choose one available model.",
+                    422,
+                    {"model": "Use lr, rf, xgb, lgbm or cat."},
+                )
+            if slug not in releases:
+                return reject("Model unavailable. Retry later.", 503)
+            g.slug, g.release = slug, releases[slug]
 
     @app.after_request
     def finish(response):
@@ -174,10 +217,13 @@ def create_app():
 
     @app.get("/health")
     def health():
-        return jsonify(ok=True, status="ready", version=release["version"])
+        return jsonify(
+            ok=True, status="ready", model=g.slug, version=g.release["version"]
+        )
 
     @app.get("/api/model")
     def metadata():
+        release = g.release
         public = {
             k: release[k]
             for k in (
@@ -195,6 +241,8 @@ def create_app():
         return jsonify(
             ok=True,
             **public,
+            model=g.slug,
+            models=models,
             leaders=sorted(leaders, key=lambda r: -r["mean_ap"]),
             threshold=release["model"]["threshold"],
             choices=CHOICES,
@@ -207,7 +255,7 @@ def create_app():
 
     @app.get("/api/sample")
     def demo_rows():
-        return jsonify(ok=True, **demo())
+        return jsonify(ok=True, **demo(g.slug))
 
     @app.get("/api/template.csv")
     def template():
@@ -234,10 +282,11 @@ def create_app():
         except (ValueError, RecursionError):
             return reject("Malformed JSON or duplicate key.", 400)
         row = validate(data)
-        return jsonify(ok=True, **predict(release, row))
+        return jsonify(ok=True, **predict(g.release, row))
 
     @app.post("/api/<any(preview,batch,outcomes):mode>")
     def upload(mode):
+        release = g.release
         if request.mimetype != "text/csv":
             return reject("Upload plain UTF-8 CSV as text/csv.", 415)
         rows, errors = batch.parse(

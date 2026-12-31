@@ -112,6 +112,15 @@ def validate(data, *, require_id=False):
                     if result[service] == "No"
                     else "Choose Yes or No for an active service."
                 )
+    # The verified IBM training population has exactly four voice/internet pairs.
+    if result.get("PhoneService") == "No" and result.get("InternetService") in (
+        "No",
+        "Fiber optic",
+    ):
+        errors["InternetService"] = (
+            "The sample only covers DSL for customers without phone service. "
+            "This combination cannot be scored. Keep the real service details."
+        )
     if (
         "tenure" in result
         and "TotalCharges" in result

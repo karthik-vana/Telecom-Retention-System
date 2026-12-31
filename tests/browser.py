@@ -61,6 +61,13 @@ def exercise(browser, url, engine, width):
                 print("axe", label, failures, flush=True)
                 errors.append(label + " axe")
 
+    def change_model(name, slug):
+        click("#model")
+        check("model picker")
+        click(f'.choice[data-model="{slug}"]')
+        expect(get("#model")).to_contain_text(name, timeout=30000)
+        expect(get("dialog")).not_to_be_visible()
+
     def download(action):
         with page.expect_download() as item:
             act(action)
@@ -132,6 +139,15 @@ def exercise(browser, url, engine, width):
     act("example")
     click("#score")
     expect(get(".jumbo")).to_have_text("43.0%", timeout=30000)
+    change_model("CatBoost", "cat")
+    expect(get(".jumbo")).to_have_text("35.2%")
+    expect(get("main")).to_contain_text("Tree SHAP")
+    act("whatif")
+    click("#scenario button")
+    expect(get("#sim-result")).to_contain_text("0.00 percentage points", timeout=30000)
+    act("close")
+    change_model("Logistic regression", "lr")
+    expect(get(".jumbo")).to_have_text("43.0%")
     click("main a[href='/predict']")
     act("clear")
     nav("results")
@@ -139,6 +155,41 @@ def exercise(browser, url, engine, width):
     check("cleared")
     nav("predict")
     check("predict")
+    click("#continue")
+    expect(get("#f-tenure")).to_be_visible()
+    get("#f-tenure").fill("24")
+    get("#f-Partner").select_option("Yes")
+    get("#f-Dependents").select_option("No")
+    click("#continue")
+    check("billing")
+    get("#f-Contract").select_option("Month-to-month")
+    get("#f-PaymentMethod").select_option("Electronic check")
+    get("#f-MonthlyCharges").fill("65.50")
+    get("#f-TotalCharges").fill("1570")
+    get("#f-PaperlessBilling").select_option("Yes")
+    click("#continue")
+    check("services")
+    get("#f-PhoneService").select_option("No")
+    expect(get("#f-MultipleLines")).to_be_hidden()
+    get("#f-InternetService").select_option("DSL")
+    act("back")
+    expect(get("#f-MonthlyCharges")).to_have_value("65.50")
+    click("#continue")
+    get("#f-PhoneService").select_option("Yes")
+    get("#f-MultipleLines").select_option("No")
+    get("#f-InternetService").select_option("Fiber optic")
+    for field in (
+        "OnlineSecurity",
+        "OnlineBackup",
+        "DeviceProtection",
+        "TechSupport",
+        "StreamingTV",
+        "StreamingMovies",
+    ):
+        get("#f-" + field).select_option("Yes" if field == "OnlineBackup" else "No")
+    click("#score")
+    expect(get(".jumbo")).to_have_text("43.0%", timeout=30000)
+    act("forget")
     act("example")
     get("#f-InternetService").select_option("No")
     expect(get("#f-OnlineBackup")).to_have_value("No internet service")
@@ -156,17 +207,25 @@ def exercise(browser, url, engine, width):
     check("preview")
     act("analyze")
     expect(get(".ring strong")).to_have_text("5", timeout=30000)
+    change_model("Random forest", "rf")
+    expect(get(".ring strong")).to_have_text("5")
     nav("monitor")
     act("ping")
     check("monitor")
     scores = download("labels").decode().splitlines()
+    assert all("rf-" in line for line in scores[1:])
     labeled = "\n".join(
         [scores[0]] + [line[:-2] + f'"{n % 2}"' for n, line in enumerate(scores[1:])]
     )
     upload("#outcomes", labeled.encode())
     expect(get("#outcome-result")).to_contain_text("5 rows", timeout=30000)
     nav("about")
+    click(".technical summary")
     check("model")
+    change_model("Logistic regression", "lr")
+    nav("monitor")
+    expect(get("#outcome-result")).to_contain_text("Waiting")
+    nav("about")
     act("data")
     act("resetData")
     expect(get(".ring strong")).to_have_text("180", timeout=30000)

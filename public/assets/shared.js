@@ -21,7 +21,7 @@ export const link = (path, name, symbol = "", style = "secondary") =>
   `<a data-nav href="/${path}" class="${style}">${symbol ? icon(symbol) : ""}${name}</a>`;
 export const pct = (p, k = 1) => (p == null ? "—" : (p * 100).toFixed(k) + "%");
 export const money = (n, k = 0) =>
-  n.toLocaleString("en-US", {
+  Number(n).toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
     minimumFractionDigits: k,
@@ -29,7 +29,7 @@ export const money = (n, k = 0) =>
   });
 export const field = (k) =>
   ({
-    tenure: "Tenure",
+    tenure: "Months as a customer",
     MonthlyCharges: "Monthly charges",
     TotalCharges: "Total charges",
     customerID: "Reference",
@@ -100,7 +100,7 @@ export function notify(message) {
   $("#notice").textContent = message;
   timeout = setTimeout(() => ($("#notice").textContent = ""), 4800);
 }
-export async function api(path, body) {
+export async function api(path, body, model = state.meta?.model || "lr") {
   const csv = body instanceof Blob;
   const start = performance.now();
   const init =
@@ -115,11 +115,14 @@ export async function api(path, body) {
   const timer = setTimeout(() => controller.abort(), 30000);
   let res, data;
   try {
-    res = await fetch(path, {
-      ...init,
-      signal: controller.signal,
-      cache: "no-store",
-    });
+    res = await fetch(
+      path + (model === "lr" ? "" : "?model=" + encodeURIComponent(model)),
+      {
+        ...init,
+        signal: controller.signal,
+        cache: "no-store",
+      },
+    );
     data = await res.json();
   } catch {
     throw new Error(
@@ -133,7 +136,10 @@ export async function api(path, body) {
       new Error(data.error?.message || "Request failed. Please retry."),
       data.error,
     );
-  if (path === "/api/predict" || path === "/api/batch") {
+  if (
+    model === state.meta?.model &&
+    (path === "/api/predict" || path === "/api/batch")
+  ) {
     state.latency.push(performance.now() - start);
     state.latency = state.latency.slice(-100);
   }
@@ -228,20 +234,20 @@ export function pdf(rows, source) {
     `BT /F1 ${size} Tf ${x} ${y} Td (${safe(s)}) Tj ET\n`;
   for (let i = 0; i < pages; i++) {
     let content =
-      "0.27 0.18 0.73 rg\n" +
+      "0.06 0.36 0.28 rg\n" +
       text(36, 793, 22, "RetainIQ   /   Customer review") +
-      "0.1 0.14 0.24 rg\n";
+      "0.10 0.20 0.16 rg\n";
     content += text(
       36,
       769,
       10,
-      `${source}    |    ${state.meta.version}    |    ${rows.length} profiles    |    Review at ${pct(state.meta.threshold, 0)}`,
+      `${source}    |    ${state.meta.best.family}   ${state.meta.version}    |    ${rows.length} profiles    |    Review at ${pct(state.meta.threshold, 0)}`,
     );
     content += text(
       36,
       750,
       10,
-      `Weighted exposure over ${state.cost.months} mo: ${money(sum(rows, exposure), 2)}. Scenario only. Human review required.`,
+      `Weighted exposure over ${state.cost.months} mo = ${money(sum(rows, exposure), 2)}. Scenario only. Human review required.`,
     );
     const cols = [36, 230, 320, 391, 472];
     ["Reference", "Contract", "Risk", "Monthly", "Exposure"].forEach(

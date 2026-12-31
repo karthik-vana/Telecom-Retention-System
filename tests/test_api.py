@@ -83,6 +83,13 @@ def test_required(client, key):
         {"customerID": "=1"},
         {"customerID": "<b>alias</b>"},
         {"customerID": "a" * 41},
+        {"PhoneService": "No", "MultipleLines": "No phone service"},
+        {
+            "PhoneService": "No",
+            "MultipleLines": "No phone service",
+            "InternetService": "No",
+            **dict.fromkeys(ADDONS, "No internet service"),
+        },
         {"PhoneService": "No"},
         {"InternetService": "No"},
         {"OnlineSecurity": "No internet service"},
@@ -102,14 +109,21 @@ def test_boundary_and_categories(client):
     row = {
         **EXAMPLE,
         "InternetService": "No",
-        "PhoneService": "No",
-        "MultipleLines": "No phone service",
+        "PhoneService": "Yes",
+        "MultipleLines": "No",
         **dict.fromkeys(ADDONS, "No internet service"),
         "MonthlyCharges": 18.25,
         "tenure": 0,
         "TotalCharges": 0,
     }
     assert client.post("/api/predict", json=row).status_code == 200
+    dsl = dict(
+        EXAMPLE,
+        PhoneService="No",
+        MultipleLines="No phone service",
+        InternetService="DSL",
+    )
+    assert client.post("/api/predict", json=dsl).status_code == 200
     assert (
         client.post(
             "/api/predict",
@@ -156,7 +170,7 @@ def test_invariance(client):
 
 
 def test_restarts():
-    code = "from app import app;from tests.test_api import EXAMPLE;print(app.test_client().post('/api/predict', json=EXAMPLE).data)"
+    code = "from app import app;from tests.test_api import EXAMPLE;print([app.test_client().post('/api/predict?model='+m,json=EXAMPLE).data for m in ('lr','rf','xgb','lgbm','cat')])"
     results = [
         subprocess.check_output(
             [sys.executable, "-c", code], env=dict(os.environ, PYTHONHASHSEED=seed)
@@ -309,3 +323,68 @@ def test_unavailable(monkeypatch):
     c = app.create_app().test_client()
     for r in (c.get("/health"), c.post("/api/predict", json=EXAMPLE)):
         assert r.status_code == 503 and "private" not in r.text
+
+
+@pytest.mark.parametrize(
+    "slug,expected",
+    [
+        ("lr", 0.43012478720401576),
+        ("rf", 0.42084058877416014),
+        ("xgb", 0.4074051454050861),
+        ("lgbm", 0.44908691029734027),
+        ("cat", 0.3523993246722409),
+    ],
+)
+def test_selected_model(client, slug, expected):
+    q = "?model=" + slug
+    meta = client.get("/api/model" + q).json
+    assert meta["model"] == slug
+    assert client.get("/health" + q).json["version"] == meta["version"]
+    assert {r["id"] for r in meta["models"]} == set(app.FAMILIES)
+    active = next(r for r in meta["models"] if r["id"] == slug)
+    for key in ["accuracy", "recall", "precision", "f1", "roc_auc", "pr_auc"]:
+        assert active[key] == meta["test"][key]
+    assert meta["test"]["n"] == 1408 and meta["development"] == 5635
+    assert meta["test"]["max_shap_error"] < 3e-6
+    assert meta["test"]["max_probability_error"] < 3e-6
+    single = client.post("/api/predict" + q, json=EXAMPLE).json
+    assert (
+        single
+        == client.post(
+            "/api/predict" + q,
+            json=dict(EXAMPLE, customerID="Other", gender="Male", SeniorCitizen=1),
+        ).json
+    )
+    assert single["model"] == slug and single["probability"] == pytest.approx(
+        expected, abs=1e-10
+    )
+    assert single["version"] == meta["version"] == active["version"]
+    assert single["threshold"] == meta["threshold"] == active["threshold"]
+    why = single["shap"]
+    assert why["method"] == ("Linear SHAP" if slug == "lr" else "Tree SHAP")
+    logit = why["base_log_odds"] + sum(why["effects"].values())
+    assert 1 / (1 + math.exp(-logit)) == pytest.approx(expected, abs=1e-10)
+    for record in client.get("/api/sample" + q).json["rows"][::89]:
+        assert record["version"] == meta["version"]
+        detail = client.post("/api/predict" + q, json=record["input"]).json
+        assert record["probability"] == detail["probability"]
+    batch = upload(client, make_csv(LIMIT), "batch" + q)
+    assert batch.status_code == 200 and len(batch.data) < 4_500_000
+    assert all(
+        r["version"] == single["version"] and r["probability"] == single["probability"]
+        for r in batch.json["rows"]
+    )
+    labels = f"customerID,version,probability,actual\nTEST,{single['version']},{expected},1\n"
+    assert upload(client, labels, "outcomes" + q).status_code == 200
+    other = "lr" if slug != "lr" else "cat"
+    assert upload(client, labels, "outcomes?model=" + other).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "q", ["?model=", "?model=unknown", "?model=cat&model=lr", "?model=../lr"]
+)
+def test_fail_closed(client, q):
+    for path in ["/api/model", "/api/sample", "/health"]:
+        assert client.get(path + q).status_code == 422
+    assert client.post("/api/predict" + q, json=EXAMPLE).status_code == 422
+    assert upload(client, make_csv(), "batch" + q).status_code == 422

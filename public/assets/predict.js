@@ -46,62 +46,208 @@ const addons = [
   "StreamingTV",
   "StreamingMovies",
 ];
-function control(k, row) {
+
+const steps = [
+  [
+    "Account",
+    "Who is on the account?",
+    ["customerID", "tenure", "Partner", "Dependents"],
+  ],
+  [
+    "Billing",
+    "What does the customer pay?",
+    [
+      "Contract",
+      "PaymentMethod",
+      "MonthlyCharges",
+      "TotalCharges",
+      "PaperlessBilling",
+    ],
+  ],
+  [
+    "Services",
+    "Which services do they use?",
+    ["PhoneService", "MultipleLines", "InternetService", ...addons],
+  ],
+];
+const names = {
+  customerID: "Customer code (optional)",
+  tenure: "Months with the company",
+  Partner: "Does the customer have a partner?",
+  Dependents: "Does anyone depend on them?",
+  Contract: "Contract length",
+  PaymentMethod: "How do they pay?",
+  PaperlessBilling: "Do they get a paperless bill?",
+  MonthlyCharges: "Monthly bill (USD)",
+  TotalCharges: "Total billed so far (USD)",
+  PhoneService: "Do they have phone service?",
+  MultipleLines: "More than one phone line?",
+  InternetService: "Type of internet",
+  OnlineSecurity: "Online security",
+  OnlineBackup: "Online backup",
+  DeviceProtection: "Device protection",
+  TechSupport: "Tech support",
+  StreamingTV: "TV streaming",
+  StreamingMovies: "Movie streaming",
+};
+const hints = {
+  customerID: "Use a made-up code. Leave out names and phone numbers.",
+  tenure: "Enter 0 to 72 whole months. Two years is 24 months.",
+  Partner: "A spouse or long-term partner.",
+  Dependents: "For example, a child or a relative they support.",
+  Contract: "Choose how long the current plan lasts.",
+  PaymentMethod: "Look for the payment type on the latest bill.",
+  MonthlyCharges: "One month of service, from $18.25 to $118.75.",
+  TotalCharges:
+    "Add all bills since joining, up to $8,684.80. Enter 0 only for a new account with 0 months.",
+  PaperlessBilling: "Choose Yes if bills arrive online only.",
+  PhoneService: "A phone plan with this provider.",
+  MultipleLines: "Count all phone lines on this account.",
+  InternetService:
+    "Choose No if they have no internet plan with this provider.",
+  OnlineSecurity: "Protection from online threats.",
+  OnlineBackup: "Copies of files saved online.",
+  DeviceProtection: "Cover for damaged devices.",
+  TechSupport: "A technical help plan.",
+  StreamingTV: "TV shows included in the plan.",
+  StreamingMovies: "Movies included in the plan.",
+};
+function control(k, row, guide = false) {
   const v = row[k] ?? "";
-  const name = `name="${k}" id="f-${k}"`;
+  const name = `name="${k}" id="f-${k}" ${guide ? `aria-describedby="help-${k}"` : ""}`;
+  let input;
   if (k === "customerID")
-    return `<label>Reference (optional)<input ${name} maxlength="40" pattern="[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,39}" placeholder="Alias only" value="${esc(v)}"></label>`;
-  if (S.meta.ranges[k]) {
+    input = `<input ${name} maxlength="40" pattern="[a-zA-Z0-9][a-zA-Z0-9_\\-]{0,39}" placeholder="e.g. DEMO-12" value="${esc(v)}">`;
+  else if (S.meta.ranges[k]) {
     const [min, max] = S.meta.ranges[k];
-    return `<label>${field(k)} ${k === "tenure" ? "(mo)" : "($)"}<input ${name} type="number" min="${min}" max="${max}" step="${k === "tenure" ? 1 : 0.01}" placeholder="${min} – ${max}" value="${v}" required></label>`;
+    input = `<input ${name} type="number" min="${min}" max="${max}" inputmode="${k === "tenure" ? "numeric" : "decimal"}" step="${k === "tenure" ? 1 : 0.01}" placeholder="e.g. ${example[k]}" value="${esc(v)}" required>`;
+  } else {
+    input = `<select ${name} required><option value="">Choose an answer</option>${options(S.meta.choices[k], v)}</select>`;
   }
-  return `<label>${field(k)}<select ${name} required><option value="">Select</option>${options(S.meta.choices[k], v)}</select></label>`;
+  return `<div class="question"><label for="f-${k}">${names[k]}</label>${input}${guide ? `<small id="help-${k}">${hints[k]}</small>` : ""}</div>`;
 }
 export function prediction() {
   const row = S.last?.input || {};
-  const group = (title, keys) =>
-    `<fieldset><legend>${title}</legend><div class="inputs">${keys.map((k) => control(k, row)).join("")}</div></fieldset>`;
   return (
     heading(
-      "New prediction",
-      "Use an alias and complete all service details. All amounts are in USD.",
+      "Check a customer",
+      "Estimate how likely one customer is to leave.",
       btn("example", "Load example", "wand-sparkles"),
     ) +
-    `<form id="profile" class="card" autocomplete="off">
- ${group("Account", ["customerID", "tenure", "Partner", "Dependents"])}
- ${group("Plan & billing", ["Contract", "MonthlyCharges", "TotalCharges", "PaymentMethod", "PaperlessBilling"])}
- ${group("Services", ["PhoneService", "MultipleLines", "InternetService", ...addons])}
- <div id="form-error"></div><div class="spread"><small>No names, phone numbers or billing identifiers.</small><div class="row">${btn("clear", "Clear form")}<button class="primary" id="score">${icon("scan-line")} Predict churn</button></div></div></form>`
+    `<div class="guided">
+ <form id="profile" class="card" autocomplete="off" novalidate>
+ <ol class="steps" aria-label="Prediction steps">${steps.map(([title], i) => `<li ${i === 0 ? 'aria-current="step"' : ""}><b>${i + 1}</b>${title}</li>`).join("")}</ol>
+ ${steps.map(([, title, keys], i) => `<fieldset ${i ? "hidden" : ""}><legend tabindex="-1">${title}</legend><div class="inputs">${keys.map((k) => control(k, row, true)).join("")}</div></fieldset>`).join("")}
+ <div id="review-inputs" hidden></div><div id="form-error"></div><div class="spread">${btn("clear", "Clear form", "trash-2", "text")}<div class="row">${btn("back", "Back", "", "secondary", "hidden")}<button class="primary" id="continue">Continue ${icon("arrow-right")}</button><button class="primary" id="score" hidden>${icon("scan-line")} Check risk</button></div></div>
+ </form>
+ <section class="card helper"><img src="/assets/customer.webp" width="900" height="600" alt="">
+ <div class="padded"><h2>Prediction model</h2><button class="text" data-act="models" aria-haspopup="dialog"><span id="form-model">${esc(S.meta.best.family)}</span>${icon("chevron-down")}</button>
+ <p>Use a sample account and its bills. If you’re unsure, load the example to see how it works.</p>
+ <small>${icon("lock-keyhole")} Use made-up details only. The server processes your answers to estimate risk.</small></div></section></div>`
   );
 }
+
 export function dependencies(form) {
+  $("#help-InternetService", form).textContent =
+    form.elements.PhoneService.value === "No"
+      ? "Without phone service, the sample covers DSL only. If your plan is different, we cannot score it reliably."
+      : hints.InternetService;
   for (const [name, keys] of [
     ["PhoneService", ["MultipleLines"]],
     ["InternetService", addons],
   ]) {
-    const active = form.elements[name].value !== "No";
+    const choice = form.elements[name].value;
     for (const key of keys) {
       const el = form.elements[key];
+      const unavailable = choice === "No";
+      el.closest(".question").hidden = unavailable || !choice;
       for (const opt of el.options)
-        opt.disabled = opt.index === 3 ? active : !active;
-      if (!active) el.selectedIndex = 3;
-      else if (el.selectedIndex === 3) el.selectedIndex = 0;
+        opt.hidden = opt.index === 3 ? !unavailable : unavailable;
+      if (unavailable) el.selectedIndex = 3;
+      else if (el.selectedIndex === 3 || !choice) el.selectedIndex = 0;
     }
   }
+}
+function showStep(index) {
+  const form = $("#profile");
+  form.dataset.index = index;
+  form
+    .querySelectorAll("fieldset")
+    .forEach((el, i) => (el.hidden = i !== index));
+  form.querySelectorAll(".steps li").forEach((li, i) => {
+    if (index === i) li.setAttribute("aria-current", "step");
+    else li.removeAttribute("aria-current");
+    li.classList.toggle("done", i < index);
+  });
+  const review = $("#review-inputs");
+  review.hidden = index !== 2;
+  if (index === 2) {
+    const fields = form.elements;
+    review.textContent =
+      [
+        fields.customerID.value || "No code",
+        fields.tenure.value + " months",
+        fields.Contract.value,
+        money(fields.MonthlyCharges.value, 2) + " per month",
+        money(fields.TotalCharges.value, 2) + " total",
+      ].join(" · ") + ". Use Back to edit.";
+  }
+  $("#continue").hidden = index === 2;
+  $("#score").hidden = index !== 2;
+  $('[data-act="back"]', form).hidden = index === 0;
+  const legend = $("fieldset:not([hidden]) legend", form);
+  legend.focus({ preventScroll: true });
+  if (form.getBoundingClientRect().top < 0)
+    form.scrollIntoView({ block: "start" });
+}
+export function step(direction) {
+  showStep(Number($("#profile").dataset.index || 0) + direction);
+}
+export function proceed(form) {
+  if ($("#score").disabled) return false;
+  const index = Number(form.dataset.index || 0);
+  for (const [i, group] of [...form.querySelectorAll("fieldset")].entries()) {
+    if (i > index) break;
+    const error = [...group.elements].find((el) => !el.validity.valid);
+    if (error) {
+      if (i !== index) showStep(i);
+      error.reportValidity();
+      return false;
+    }
+    if (
+      i === 1 &&
+      (Number(form.elements.tenure.value) === 0) !==
+        (Number(form.elements.TotalCharges.value) === 0)
+    ) {
+      showStep(i);
+      const total = form.elements.TotalCharges;
+      total.setCustomValidity(
+        "Use 0 for total billed only when months with the company is 0.",
+      );
+      total.reportValidity();
+      total.setCustomValidity("");
+      return false;
+    }
+  }
+  if (index < 2) {
+    step(1);
+    return false;
+  }
+  return true;
 }
 export function fill(row = example) {
   const form = $("#profile");
   for (const el of form.elements) if (el.name) el.value = row?.[el.name] ?? "";
   dependencies(form);
   changed();
-  form.querySelector("input").focus();
+  showStep(row ? 2 : 0);
 }
 export function changed() {
   S.last = null;
   S.epoch++;
   $("#form-error").replaceChildren();
   $("#score").disabled = false;
-  $("#score").innerHTML = icon("scan-line") + " Predict churn";
+  $("#score").innerHTML = icon("scan-line") + " Check risk";
 }
 export async function inspect(input, navigate, source = "Individual") {
   const current = ++S.epoch;
@@ -122,9 +268,13 @@ export async function inspect(input, navigate, source = "Individual") {
     if (!button) throw e;
     $("#form-error").innerHTML = errorBlock(e);
     const fieldName = Object.keys(e.fields || {})[0];
-    $("#profile").elements.namedItem(fieldName)?.focus();
+    const el = $("#profile").elements.namedItem(fieldName);
+    if (el) {
+      showStep(steps.findIndex(([, , keys]) => keys.includes(fieldName)));
+      el.focus();
+    }
     button.disabled = false;
-    button.textContent = "Predict churn";
+    button.textContent = "Check risk";
   }
 }
 export function detail() {
@@ -156,21 +306,21 @@ export function detail() {
   return (
     heading(
       esc(r.input.customerID || "Individual prediction"),
-      esc(r.source) + " · " + esc(r.version),
+      esc(r.source) + " · " + esc(S.meta.best.family),
       link("predict", "Edit profile", "settings-2") +
         btn("whatif", "What-if simulator", "sliders-horizontal", "primary"),
     ) +
-    `<div class="split"><div class="stack"><section class="card emphasis"><div class="spread"><h2>Churn probability</h2>${badge(r)}</div>
- <strong class="jumbo">${pct(r.probability)}</strong><p>${r.review ? "Flagged for human review" : "Below the review threshold"} · ${pct(r.threshold, 0)} cutoff</p>
+    `<div class="split"><div class="stack"><section class="card emphasis"><div class="spread"><h2>Chance of leaving</h2>${badge(r)}</div>
+ <strong class="jumbo">${pct(r.probability)}</strong><p>${r.review ? "Worth a follow-up" : "Routine support"} · ${pct(r.threshold, 0)} review point</p>${r.prior ? `<p>Same account with ${esc(r.prior.family)} · ${pct(r.prior.probability)}</p>` : ""}<small>This is an estimate based on similar accounts. A customer can still choose differently.</small>
  <div class="rule"></div><div class="spread"><small>Monthly bill</small><strong>${money(r.input.MonthlyCharges, 2)}</strong></div>
- <div class="spread"><small>Tenure</small><strong>${r.input.tenure} months</strong></div><div class="spread"><small>Contract</small><strong>${r.input.Contract}</strong></div>
+ <div class="spread"><small>Time with company</small><strong>${r.input.tenure} months</strong></div><div class="spread"><small>Contract</small><strong>${r.input.Contract}</strong></div>
  </section>
- <section class="card padded"><h2>Retention suggestions</h2><ol>${r.recommendations.map((v) => `<li>${esc(v)}</li>`).join("")}</ol><small>Rule-based prompts for a conversation. Outcomes depend on the customer.</small></section>
- <div class="row">${btn("exportOne", "Export", "download")}${btn("forget", "Clear result", "trash-2")}</div></div>
- <section class="card padded"><h2>What influenced this score? ${tip("SHAP units", "The baseline plus all contributions gives the calibrated log odds. Positive terms raise the score. These are associations, not evidence of cause.")}</h2><p>Linear SHAP contributions in log odds, relative to the development sample.</p>
+ <section class="card padded"><h2>What you can do</h2><ol>${r.recommendations.map((v) => `<li>${esc(v)}</li>`).join("")}</ol><small>These ideas follow simple rules. Ask the customer what would help.</small></section>
+ <div class="row">${btn("models", "Change model", "layers")}${btn("exportOne", "Export", "download")}${btn("forget", "Clear result", "trash-2")}</div></div>
+ <section class="card padded"><h2>What influenced this score? ${tip("SHAP units", "The baseline plus all contributions gives the calibrated log odds. Positive terms raise the score. These are associations, not evidence of cause.")}</h2><p>Longer bars have more influence. Red raises the estimate and green lowers it.</p>
  <div class="axis"><span>← Lower risk</span><span>Higher risk →</span></div>${bars.slice(0, 6).join("")}
  <details><summary>All remaining factors</summary>${bars.slice(6).join("")}</details>
- <small>Baseline · ${r.shap.base_log_odds.toFixed(3)} log odds</small>
+ <small>${esc(r.shap.method)} · Contributions in log odds · Starting value ${r.shap.base_log_odds.toFixed(3)}</small>
  </section></div>`
   );
 }
@@ -178,10 +328,10 @@ export function simulate() {
   const r = S.last;
   modal(
     "What-if simulator",
-    `<p>Change a plan or service to compare model scores. Historical charges and tenure stay fixed.</p>
+    `<p>Try another plan or price. Previous bills and time with the company stay the same.</p>
  <form id="scenario"><div class="two">${["Contract", "MonthlyCharges", "PaperlessBilling", "PaymentMethod", ...(r.input.InternetService === "No" ? [] : ["TechSupport", "OnlineSecurity"])].map((k) => control(k, r.input)).join("")}</div>
  <button class="primary">Run simulation</button><div id="sim-result" role="status"></div></form>
- <p>This scenario cannot estimate the causal impact of an offer. The original prediction stays unchanged.</p>`,
+ <p>This compares estimates. It cannot tell you whether an offer would work. Your original result stays the same.</p>`,
   );
   const form = $("#scenario");
   form.querySelectorAll("option").forEach((o) => {

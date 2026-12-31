@@ -1,10 +1,13 @@
-"""Calibrated logistic inference with interventional linear SHAP in log odds."""
+"""Calibrated inference with grouped linear or tree SHAP in log odds."""
 
+import gzip
 import json
 import math
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
+from . import trees
 from .schema import COLUMNS, FIELDS, encode
 
 ROOT = Path(__file__).resolve().parent
@@ -12,9 +15,14 @@ ROOT = Path(__file__).resolve().parent
 
 def fingerprint(state):
     return (
-        "lr-"
+        state.get("slug", "lr")
+        + "-"
         + sha256(
-            json.dumps(state, sort_keys=True, allow_nan=False).encode()
+            json.dumps(
+                {k: v for k, v in state.items() if k != "_leaves"},
+                sort_keys=True,
+                allow_nan=False,
+            ).encode()
         ).hexdigest()[:12]
     )
 
@@ -39,7 +47,31 @@ def load_release():
     return state
 
 
+FAMILIES = ("lr", "rf", "xgb", "lgbm", "cat")
+
+
+@lru_cache(maxsize=4)
+def load_tree(slug):
+    if slug not in FAMILIES[1:]:
+        raise ValueError("Unknown model")
+    with gzip.open(ROOT / f"{slug}.json.gz", "rt", encoding="utf8") as f:
+        release = json.load(f)
+    m = release["model"]
+    if (
+        m["columns"] != COLUMNS
+        or m["slug"] != slug
+        or m["schema"] != 2
+        or fingerprint(m) != release["version"]
+        or not 0 < m["threshold"] < 0.6
+    ):
+        raise ValueError("Invalid model")
+    m["_leaves"] = trees.paths(m)
+    return release
+
+
 def score(model, row):
+    if "trees" in model:
+        return 1 / (1 + math.exp(-trees.margin(model, row)))
     margin = model["intercept"] + math.fsum(
         x * w for x, w in zip(encode(row), model["weights"], strict=True)
     )
@@ -47,6 +79,8 @@ def score(model, row):
 
 
 def explain(model, row):
+    if "trees" in model:
+        return trees.contributions(model, row)
     # For a linear margin, the marginal contribution of each input is the same
     # in every coalition under intervention. Sum indicators back to source fields.
     values = dict.fromkeys(FIELDS, 0.0)
@@ -56,17 +90,22 @@ def explain(model, row):
     ):
         values[name] += w * (x - mean)
         base += w * mean
-    return {"base_log_odds": base, "effects": values, "units": "log odds"}
+    return {
+        "base_log_odds": base,
+        "effects": values,
+        "units": "log odds",
+        "method": "Linear SHAP",
+    }
 
 
 def suggestions(row, phi, review):
     actions = {
-        "Contract": "Compare annual and flexible plans with the customer. Disclose any lock-in and cancellation terms.",
+        "Contract": "Compare yearly and monthly plans. Explain the commitment and any cancellation fees.",
         "MonthlyCharges": "Review the bill for unused add-ons and offer a lower-cost plan if it fits usage.",
-        "tenure": "Schedule an onboarding check and ask about setup issues."
+        "tenure": "Ask if setup went smoothly and offer help getting started."
         if row["tenure"] < 12
         else "Ask what has changed since the last renewal and check service satisfaction.",
-        "PaymentMethod": "Check for payment friction and explain optional billing methods without changing consent.",
+        "PaymentMethod": "Ask if paying is easy. Explain other payment options before making any changes.",
         "PaperlessBilling": "Confirm bill reminders reach the preferred channel and offer a walkthrough.",
         "TotalCharges": "Check billing history for unexpected fees or unresolved disputes.",
         "PhoneService": "Review voice service needs and coverage before suggesting a change.",
@@ -80,9 +119,9 @@ def suggestions(row, phi, review):
         )
     ordered = sorted((k for k in actions if phi[k] > 0), key=lambda k: -phi[k])
     first = (
-        "Prioritize a consent-based service check before offering incentives."
+        "Ask if they would like help with their service before offering a discount."
         if review
-        else "Keep routine support in place. Avoid an unsolicited discount."
+        else "Continue normal support. Offer help if the customer asks."
     )
     return [first] + [actions[k] for k in ordered[:2]]
 
@@ -96,6 +135,7 @@ def predict(release, row, detail=True):
         "probability": p,
         "risk": risk,
         "review": review,
+        "model": model.get("slug", "lr"),
         "version": release["version"],
         "threshold": model["threshold"],
     }

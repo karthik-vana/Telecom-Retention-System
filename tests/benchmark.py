@@ -7,7 +7,7 @@ import statistics
 import time
 
 from app import create_app
-from retention.scoring import load_release, predict
+from retention.scoring import FAMILIES, load_release, load_tree, predict
 from tests.test_api import EXAMPLE, make_csv, upload
 
 
@@ -60,16 +60,35 @@ if __name__ == "__main__":
 
         rows, _, X, y, groups = load(args.data)
         _, test = split(X, y, groups)
-        release = load_release()
-        print(
-            json.dumps(
-                {
-                    "holdout_explained": summary(
-                        [
-                            elapsed(lambda row=rows[i]: predict(release, row))
-                            for i in test
-                        ]
-                    )
-                }
+        for slug in FAMILIES:
+            release = load_release() if slug == "lr" else load_tree(slug)
+            print(
+                json.dumps(
+                    {
+                        "version": release["version"],
+                        "holdout_explained": summary(
+                            [
+                                elapsed(lambda row=rows[i]: predict(release, row))
+                                for i in test
+                            ]
+                        ),
+                        "holdout_score_only": summary(
+                            [
+                                elapsed(
+                                    lambda row=rows[i]: predict(release, row, False)
+                                )
+                                for i in test
+                            ]
+                        ),
+                        "batch_2000": summary(
+                            [
+                                elapsed(
+                                    lambda: upload(client, batch, "batch?model=" + slug)
+                                )
+                                for _ in range(3)
+                            ]
+                        ),
+                    }
+                ),
+                flush=True,
             )
-        )

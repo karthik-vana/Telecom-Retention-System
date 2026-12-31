@@ -20,22 +20,27 @@ export function upload() {
   return (
     heading(
       "Import customers",
-      "Validate a portfolio before replacing the current one.",
-      `<a class="secondary" href="/api/template.csv" download>${icon("download")} CSV template</a>`,
+      "Check your file first. You can review it before scoring.",
+      `<a class="secondary" href="/api/template.csv" download>${icon("download")} Download template</a>`,
     ) +
-    `<section class="card padded"><h2>1. Prepare customer data</h2>
- <p>Use unique aliases. Remove names, contact details and sensitive identifiers. The file goes to this service for validation and scoring. Use only non-sensitive demo data here.</p>
- <div class="callout">UTF-8 CSV · Up to ${S.meta.max_rows.toLocaleString()} rows · 1 MiB · All columns required</div>
- <details><summary>Required fields and allowed values</summary>${table(
+    `<section class="card padded"><h2>1. Fill in the template</h2>
+ <p>One row per customer. Keep all ${S.meta.headers.length} column names exactly as shown. Use a different made-up <strong>customerID</strong> for each row. Omit names, contact details and real IDs.</p>
+ <p>Leave out the <strong>Churn</strong> and <strong>actual</strong> columns. For results you already know, use ${link("monitor", "Monitoring", "", "text")}.</p>
+ <p class="file-note">Only send non-sensitive examples. The server checks the file and uses ${esc(S.meta.best.family)} to score it.</p>
+ <div class="callout">UTF-8 CSV · Up to ${S.meta.max_rows.toLocaleString()} rows · 1 MiB maximum (1,048,576 bytes)</div>
+ <details><summary>See all column names and what to enter</summary>${table(
    ["Column", "Allowed values"],
    S.meta.headers.map((k) => [
      k,
      k === "customerID"
-       ? "Unique alias, up to 40 characters"
-       : S.meta.ranges[k]?.join(" – ") || S.meta.choices[k].join(" / "),
+       ? "Unique code, e.g. DEMO-001"
+       : S.meta.ranges[k]
+         ? S.meta.ranges[k].join(" – ") +
+           (k === "tenure" ? " whole months" : " USD")
+         : S.meta.choices[k].join(" / "),
    ]),
    "Input requirements",
- )}</details>
+ )}<p>Without phone service, the sample covers DSL only. Set MultipleLines to “No phone service”. With no internet, use “No internet service” for all six add-ons. Otherwise use Yes or No. TotalCharges is zero only at zero months.</p></details>
  <div class="row">${btn("examples", "Download 5 sample rows", "file-spreadsheet", "text")}</div>
  <label class="file">${icon("cloud-upload")} 2. Choose CSV to preview<input type="file" accept=".csv,text/csv" id="file"></label>
  <div id="preview" aria-live="polite">${S.preview ? preview() : ""}</div>
@@ -72,6 +77,7 @@ export async function readFile(file, actual = false) {
     S.file = null;
   } else S.outcomes = null;
   const seq = ++S.epoch;
+  S.processing = true;
   target.textContent = "Validating…";
   try {
     if (
@@ -96,6 +102,8 @@ export async function readFile(file, actual = false) {
       target.innerHTML = errorBlock(e);
       if (!actual) S.quality = null;
     }
+  } finally {
+    S.processing = false;
   }
 }
 function outcomes() {
@@ -118,10 +126,10 @@ export function monitor() {
     ) +
     `<div class="metrics">
  ${metric("API health", S.healthy ? "Ready" : "Unavailable", S.checked || "Checking…", "activity", "green")}
- ${metric("Scoring p95", p95, lat.length + " recent calls · network included", "clock-3")}
+ ${metric("Response time", p95, lat.length + " calls · 95th percentile", "clock-3")}
  ${metric("Valid records", q ? pct(q.valid / q.total) : "—", q ? q.valid + " of " + q.total + " · latest preview" : "No upload checked", "badge-check", "blue")}
- ${metric("Model drift", S.psi ? Math.max(...Object.values(S.psi)).toFixed(3) : "—", "Largest PSI · " + (S.demo ? "sample" : "upload"), "radio", "coral")}
- </div><section class="card padded"><h2>Population stability</h2><p>Compare the ${S.demo ? "IBM sample" : "active upload"} with the development set. PSI measures a distribution shift, not an accuracy drop. Treat 0.20 as a review prompt.</p>
+ ${metric("Data shift", S.psi ? Math.max(...Object.values(S.psi)).toFixed(3) : "—", "Largest PSI · " + (S.demo ? "sample" : "upload"), "radio", "coral")}
+ </div><section class="card padded"><h2>Population stability</h2><p>Compare the ${S.demo ? "IBM sample" : "active upload"} with the development set. A larger PSI means the groups look more different. Consider reviewing values of 0.20 or higher. This alone cannot measure accuracy.</p>
  ${
    S.psi
      ? table(
@@ -137,7 +145,7 @@ export function monitor() {
  }
  </section>
  <section class="card padded"><h2>Observed outcomes</h2>
- <p>Download the current scores and later fill in <strong>actual</strong> with 1 for churn or 0 for retained. Keep only matured observations with comparable follow-up. Upload the completed file here, even after a reload. Scores must be from this version.</p>
+ <p>Download the score sheet. After the same follow-up period for everyone, enter <strong>1 if they left</strong> or <strong>0 if they stayed</strong> in <strong>actual</strong>. Leave customerID, version and probability unchanged. Skip customers whose outcome is unknown.</p><p>Upload a UTF-8 CSV up to 1 MiB and 2,000 rows. Select the original model first. Current version · ${esc(S.meta.version)}</p>
  ${S.demo ? "<p>Import your own non-sensitive cohort to download its score sheet. Demo labels are excluded.</p>" + link("import", "Import profiles", "file-up") : btn("labels", "Download score sheet", "download")}
  <label class="file">Upload labeled scores<input type="file" id="outcomes" accept=".csv,text/csv"></label><div id="outcome-result" aria-live="polite">${outcomes()}</div></section>`
   );
@@ -145,18 +153,37 @@ export function monitor() {
 export function about() {
   const m = S.meta,
     t = m.test;
-  return (
-    heading(
-      "Model report",
-      "Telecom Retention System by Karthik Vana · " + m.version,
-      link("predict", "New prediction", "plus", "primary"),
-    ) +
-    `<div class="metrics">${metric("ROC-AUC", t.roc_auc.toFixed(3), "Held-out ranking", "chart-no-axes-combined")}
+  return `<section class="story card"><div><div class="eyebrow">${icon("radio")} By Karthik Vana</div><h1>About RetainIQ</h1><p>RetainIQ estimates the chance that a telecom customer will leave. This is called churn. It also shows which details influenced the score, so you can plan a useful conversation.</p>
+ <div class="row">${link("predict", "Check a customer", "user-round", "primary")}${btn("models", "Choose model", "layers")}</div></div><img src="/assets/customer.webp" width="900" height="600" alt="A customer on a call near a hillside telecom tower"></section>
+ <div class="two"><section class="card padded"><h2>How to use it</h2>
+ <ol><li>Choose <strong>Check risk</strong> for one person or <strong>Import CSV</strong> for a group. Use made-up customer codes only.</li>
+ <li>Enter the account, bill and service details. Or try <strong>Load example</strong> to see a complete profile.</li>
+ <li>Review the reasons behind the score. Try another plan in <strong>What-if simulator</strong> or switch models to compare estimates.</li></ol></section>
+ <section class="card padded"><h2>How it was built</h2><p>Karthik Vana built this project using the IBM telecom sample of ${(m.development + t.n).toLocaleString()} customers. The Python pipeline trained five model families on ${m.development.toLocaleString()} records and set aside ${t.n.toLocaleString()} for testing.</p>
+ <p>It checks 17 details, including the bill and plan. Customer codes, gender and senior status stay out of the score. Flask serves the models and SHAP shows how each detail affects a prediction.</p></section></div>
+ <section class="card padded"><div class="spread"><h2>Model results</h2>${btn("models", "Change model", "layers")}</div>
+ <p>Accuracy shows how often the model was right. Recall shows how many customers who left it spotted. Precision shows how many flagged customers actually left.</p>
+ ${table(
+   ["Model", "Accuracy", "Recall", "Precision", "Review from"],
+   m.models.map((r) => [
+     r.family + (r.id === m.model ? " · In use" : ""),
+     pct(r.accuracy, 2),
+     pct(r.recall, 2),
+     pct(r.precision, 2),
+     pct(r.threshold, 0),
+   ]),
+   "All five models on the same test customers",
+ )}
+ <p>Logistic regression ranked first in training checks. The default stays the same even if another model scores higher on this test.</p>
+ <div class="callout"><strong>${m.best.family}</strong> flagged ${t.tp} of the ${t.tp + t.fn} customers who left. It missed ${t.fn} and flagged ${t.fp} who stayed.</div>
+ <p>This personal study cannot guarantee what a person will do. We have no verified prediction period or independent results from a local carrier.</p>
+ </section>
+ <details class="card padded technical"><summary>Detailed tests for ${m.best.family} · ${m.version}</summary><div class="stack"><div class="metrics">${metric("ROC-AUC", t.roc_auc.toFixed(3), "Held-out ranking", "chart-no-axes-combined")}
  ${metric("PR-AUC", t.pr_auc.toFixed(3), "Trapezoidal area", "activity", "blue")}
  ${metric("Recall", pct(t.recall), t.tp + " churners flagged", "target", "green")}
  ${metric("Precision", pct(t.precision), t.fp + " false alarms", "scan-line", "coral")}</div>
  <section class="card padded"><h2>What this model measures</h2>
- <p>Calibrated ${m.best.family.toLowerCase()} estimates the churn label in the IBM telecom sample. There is no verified future time horizon or local carrier validation. Use this personal project for exploration and human review.</p>
+
  <p>${m.development.toLocaleString()} development records · ${t.n.toLocaleString()} held out · ${pct(t.prevalence)} observed churn. Five grouped folds kept identical input profiles together. A missed churn was assumed to cost ${m.cost.false_negative} times a false alarm.</p>
  ${table(
    ["Threshold", "Accuracy", "Precision", "Recall", "F1", "FP", "FN"],
@@ -210,7 +237,6 @@ export function about() {
    ]),
    "Validation leaderboard",
  )}
- <p><a href="https://github.com/IBM-Labs/telco-customer-churn-on-icp4d" rel="noreferrer">IBM Labs data and license</a> · <a href="https://github.com/karthik-vana/Telecom-Retention-System" rel="noreferrer">Source on GitHub</a> · <a href="https://github.com/karthik-vana" rel="noreferrer">Karthik Vana</a></p>
- </section>`
-  );
+
+ </section></div></details><div class="row resources"><a href="https://github.com/IBM-Labs/telco-customer-churn-on-icp4d" rel="noreferrer">IBM Labs data and license</a> · <a href="https://github.com/karthik-vana/Telecom-Retention-System" rel="noreferrer">Source on GitHub</a> · <a href="https://github.com/karthik-vana" rel="noreferrer">Karthik Vana</a></div>`;
 }

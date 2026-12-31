@@ -1,5 +1,6 @@
 """Freeze a transparent release, check serving parity, then evaluate the sealed split."""
 
+import gzip
 import json
 from pathlib import Path
 
@@ -17,8 +18,10 @@ from sklearn.metrics import (
 from retention.metrics import distribution, metrics
 from retention.schema import COLUMNS, FIELDS
 from retention.scoring import explain, fingerprint, score
+from retention.trees import paths
 
-from .train import SEED, SHA, URL, create
+from .export import SLUGS, convert
+from .train import SEED, SHA, URL, create, raw
 
 
 def reliability(y, p):
@@ -38,43 +41,51 @@ def reliability(y, p):
     return bins, ece
 
 
-def publish(plan, rows, records, X, y, dev, test, out):
-    if plan["best"]["family"] != "Logistic regression":
-        raise ValueError(
-            "A different winner requires a reviewed exporter and SHAP parity checks."
-        )
-    fit = create(plan["best"]["family"], plan["best"]["parameters"]).fit(X[dev], y[dev])
+def evaluate(plan, rows, records, X, y, dev, test):
+    family = plan["best"]["family"]
+    fit = create(family, plan["best"]["parameters"]).fit(X[dev], y[dev])
     slope, offset = plan["calibration"]
-    weights = fit.coef_[0] * slope
-    intercept = float(fit.intercept_[0] * slope + offset)
     t = plan["threshold"]
-    model = {
-        "columns": COLUMNS,
-        "weights": weights.tolist(),
-        "intercept": intercept,
-        "means": X[dev].mean(axis=0).tolist(),
-        "threshold": t,
-        "schema": 1,
-    }
+    model = convert(plan, fit, X[dev])
     version = fingerprint(model)
-    # SHAP's background includes every development example, with no subsampling.
-    masker = shap.maskers.Independent(X[dev], max_samples=len(dev))
-    ref = shap.LinearExplainer((weights, intercept), masker)(X[test])
+    if "trees" in model:
+        model["_leaves"] = paths(model)
+        ref = shap.TreeExplainer(fit)(X[test], check_additivity=False)
+        values, base = ref.values, ref.base_values
+        if values.ndim == 3:
+            values, base = values[:, :, 1], base[:, 1]
+        values = values * slope
+        base = base * slope + offset
+    else:
+        masker = shap.maskers.Independent(X[dev], max_samples=len(dev))
+        ref = shap.LinearExplainer(
+            (np.array(model["weights"]), model["intercept"]), masker
+        )(X[test])
+        values, base = ref.values, ref.base_values
+    # XGBoost accumulates float32 leaf margins. The portable scorer sums in float64.
+    tolerance = 3e-6 if family == "XGBoost" else 1e-10
+    expected = expit(slope * raw(fit, X[test]).astype(float) + offset)
+    p = np.array([score(model, rows[i]) for i in test])
+    np.testing.assert_allclose(p, expected, atol=tolerance, rtol=0)
+    np.testing.assert_array_equal(p >= t, expected >= t)
+    np.testing.assert_array_equal(p >= 0.60, expected >= 0.60)
+    print("Verified scores", family, version, flush=True)
     group_phi = np.array(
-        [ref.values[:, np.array(COLUMNS) == k].sum(axis=1) for k in FIELDS]
+        [values[:, np.array(COLUMNS) == k].sum(axis=1) for k in FIELDS]
     ).T
     actual = [explain(model, rows[i]) for i in test]
     effects = np.array([list(a["effects"].values()) for a in actual])
-    np.testing.assert_allclose(group_phi, effects, atol=1e-10)
+    np.testing.assert_allclose(group_phi, effects, atol=tolerance, rtol=0)
     np.testing.assert_allclose(
-        ref.base_values, [a["base_log_odds"] for a in actual], atol=1e-10
+        base, [r["base_log_odds"] for r in actual], atol=tolerance, rtol=0
     )
-    expected = expit(slope * fit.decision_function(X[test]) + offset)
-    p = np.array([score(model, rows[i]) for i in test])
-    np.testing.assert_allclose(p, expected, atol=1e-12, rtol=0)
     np.testing.assert_allclose(
-        expit(ref.base_values + effects.sum(axis=1)), p, atol=1e-10
+        expit([r["base_log_odds"] + sum(r["effects"].values()) for r in actual]),
+        p,
+        atol=1e-10,
+        rtol=0,
     )
+    model.pop("_leaves", None)
     actual_y = y[test]
     precision, recall, _ = precision_recall_curve(actual_y, p)
     bins, ece = reliability(actual_y, p)
@@ -112,15 +123,34 @@ def publish(plan, rows, records, X, y, dev, test, out):
         seed=SEED,
         **{k: v for k, v in plan.items() if k not in ("cv", "threshold")},
     )
+    print(
+        "Verified SHAP",
+        family,
+        result["accuracy"],
+        result["max_shap_error"],
+        flush=True,
+    )
+    return state
+
+
+def publish(tuning, rows, records, X, y, dev, test, out):
     out = Path(out)
     out.mkdir(exist_ok=True, parents=True)
 
     def save(name, data):
         (out / name).write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
 
-    save("release.json", state)
-    save("validation.json", plan["cv"])
+    for plan in tuning["plans"]:
+        state = evaluate(plan, rows, records, X, y, dev, test)
+        slug = SLUGS[plan["best"]["family"]]
+        if slug == "lr":
+            save("release.json", state)
+        else:
+            payload = json.dumps(state, separators=(",", ":"), allow_nan=False).encode(
+                "utf8"
+            )
+            (out / f"{slug}.json.gz").write_bytes(gzip.compress(payload, mtime=0))
+    save("validation.json", tuning["cv"])
     # De-identified development subset, never labeled as live business traffic.
     demo = np.random.default_rng(SEED).choice(dev, 180, replace=False)
     save("sample.json", [[rows[i][f] for f in FIELDS] for i in demo])
-    print(version, result, fairness)

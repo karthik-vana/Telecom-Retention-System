@@ -1,3 +1,4 @@
+import { chooser, changeModel } from "./models.js";
 import {
   state as S,
   $,
@@ -30,16 +31,18 @@ import {
   fill,
   simulate,
   changed,
+  step,
+  proceed,
 } from "./predict.js";
 import { upload, monitor, about, readFile, errorCSV } from "./monitor.js";
 const routes = {
   overview: ["Overview", "layout-dashboard", overview],
   customers: ["Customers", "users", customers],
-  predict: ["Predict churn", "scan-line", prediction],
+  predict: ["Check risk", "scan-line", prediction],
   import: ["Import CSV", "file-up", upload],
   results: ["Last result", "clipboard-list", detail],
   monitor: ["Monitoring", "activity", monitor],
-  about: ["Model report", "book-open", about],
+  about: ["About", "book-open", about],
 };
 const dialog = $("#dialog");
 const main = $("#main");
@@ -86,7 +89,7 @@ document.addEventListener("keydown", (e) => {
     }
   }
 });
-function render() {
+function render(keepForm = false) {
   if (!S.meta || !S.rows.length) return;
   S.epoch++;
   const k = location.pathname.slice(1) || "overview";
@@ -94,9 +97,26 @@ function render() {
   const [title, , view] = routes[S.route];
   document.title = title + " · RetainIQ";
   $("#current").textContent = title;
+  const model = $("#model");
+  model.hidden = false;
+  model.innerHTML =
+    icon("layers") +
+    '<span class="model-prefix">Model </span>' +
+    S.meta.best.family +
+    icon("chevron-down");
+  model.setAttribute(
+    "aria-label",
+    "Model " + S.meta.best.family + ". Choose prediction model",
+  );
+  $("#dataset").setAttribute(
+    "aria-label",
+    S.demo ? "Sample data" : "Imported data",
+  );
   $("#dataset").innerHTML =
     icon("database") +
+    "<span>" +
     (S.demo ? "Sample data" : "Imported data") +
+    "</span>" +
     icon("chevron-down");
   document
     .querySelectorAll(".navlink[href]")
@@ -105,6 +125,10 @@ function render() {
         ? a.setAttribute("aria-current", "page")
         : a.removeAttribute("aria-current"),
     );
+  if (keepForm && S.route === "predict" && $("#profile")) {
+    $("#form-model").textContent = S.meta.best.family;
+    return;
+  }
   main.innerHTML = view();
   if (S.route === "predict") dependencies($("#profile"));
 }
@@ -144,7 +168,7 @@ function source() {
 function help() {
   modal(
     "Getting started",
-    `<ol><li>Explore the IBM sample or upload an anonymized CSV. Never enter personal data.</li><li>Select a chart bar or risk band to find matching customers. Open a reference for its breakdown.</li><li>Compare two customers or try a different contract in the simulator.</li><li>Adjust the cost assumptions before exporting. Use the model report to check limitations.</li></ol><div class="row">${link("predict", "Try a prediction", "scan-line", "primary")}${link("about", "Model report", "book-open")}</div>`,
+    `<ol><li>Explore the IBM sample or upload an anonymized CSV. Never enter personal data.</li><li>Select a chart bar or risk band to find matching customers. Open a reference for its breakdown.</li><li>Compare two customers or try a different contract in the simulator.</li><li>Adjust the cost assumptions before exporting. Open About for model tests and limits.</li></ol><div class="row">${link("predict", "Try a prediction", "scan-line", "primary")}${link("about", "About the models", "book-open")}</div>`,
   );
 }
 let pendingRows, exportSource;
@@ -168,11 +192,14 @@ function refreshList() {
   if ($("#list")) $("#list").innerHTML = list();
 }
 async function ping() {
+  const previous = S.meta;
   try {
     const d = await api("/health");
+    if (S.meta !== previous) return;
     S.healthy =
       d.status === "ready" && (!S.meta || d.version === S.meta.version);
   } catch {
+    if (S.meta !== previous) return;
     S.healthy = false;
   }
   S.checked = "Checked " + new Date().toLocaleTimeString();
@@ -189,6 +216,19 @@ async function handle(action, b) {
   switch (action) {
     case "close":
       dialog.close();
+      break;
+    case "models":
+      if ($("#score")?.disabled || S.processing) {
+        notify("Please wait for the current request.");
+        break;
+      }
+      chooser();
+      break;
+    case "switch":
+      await changeModel(b.dataset.model, render, ping);
+      break;
+    case "back":
+      step(-1);
       break;
     case "help":
       help();
@@ -305,13 +345,14 @@ document.addEventListener("click", async (e) => {
   if (!b || b.disabled || !S.meta) return;
   const action = b.dataset.act;
   const asyncAction = [
+    "switch",
     "analyze",
     "profile",
     "ping",
     "examples",
     "resetData",
   ].includes(action);
-  if (asyncAction && busy) return;
+  if (busy && (asyncAction || action === "models")) return;
   const html = b.innerHTML;
   if (asyncAction) {
     busy = true;
@@ -381,6 +422,7 @@ document.addEventListener("change", (e) => {
 document.addEventListener("submit", (e) => {
   if (e.target.id !== "profile") return;
   e.preventDefault();
+  if (!proceed(e.target)) return;
   const input = Object.fromEntries(new FormData(e.target));
   if (!input.customerID) delete input.customerID;
   inspect(input, go).catch((e) => notify(e.message));
